@@ -10,33 +10,18 @@ else
     python_bin=python3
 fi
 
-# локальный режим запускаем без docker, ключа и проверки qdrant
+# справка и локальный поиск не требуют запуска qdrant
 previous_argument=''
 for argument in "$@"; do
-    if [[ "$argument" == "--engine=tantivy" || ( "$previous_argument" == "--engine" && "$argument" == "tantivy" ) ]]; then
+    if [[ "$argument" == "--help" || "$argument" == "-h" || "$argument" == "--engine=tantivy" ||
+          ( "$previous_argument" == "--engine" && "$argument" == "tantivy" ) ]]; then
         exec "$python_bin" -m habr_search.web.app "$@"
     fi
     previous_argument="$argument"
 done
 
-docker compose up -d qdrant
-
-# ждём ответа базы, чтобы первый запуск не опередил загрузку qdrant
-"$python_bin" - <<'PY'
-import time
-from urllib.error import URLError
-from urllib.request import OpenerDirector, ProxyHandler, build_opener
-
-client: OpenerDirector = build_opener(ProxyHandler({}))
-for attempt in range(30):
-    try:
-        with client.open('http://127.0.0.1:6333/collections', timeout=1):
-            break
-    except (URLError, OSError):
-        time.sleep(1)
-else:
-    raise SystemExit('qdrant не ответил; проверьте контейнер: docker compose logs qdrant')
-PY
+source scripts/qdrant.sh
+start_qdrant "$python_bin"
 
 # передаём управление серверу, чтобы ctrl+c завершал приложение
 exec "$python_bin" -m habr_search.web.app \

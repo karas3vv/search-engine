@@ -18,21 +18,8 @@ if [[ -e "$report_dir" ]]; then
 fi
 
 # индексы проверяем до ввода ключа и платных запросов
-docker compose up -d qdrant
-"$python_bin" - <<'PY'
-import time
-from urllib.error import URLError
-from urllib.request import ProxyHandler, build_opener
-client = build_opener(ProxyHandler({}))
-for attempt in range(30):
-    try:
-        with client.open('http://127.0.0.1:6333/collections', timeout=1):
-            break
-    except (URLError, OSError):
-        time.sleep(1)
-else:
-    raise SystemExit('qdrant не ответил; проверьте контейнер')
-PY
+source scripts/qdrant.sh
+start_qdrant "$python_bin"
 "$python_bin" -m habr_search.evaluation.compare \
     --queries evaluation/queries_auto.csv --qrels evaluation/qrels_auto.csv \
     --qdrant-url http://127.0.0.1:6333 --check-only
