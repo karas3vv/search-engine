@@ -14,14 +14,13 @@ from collections.abc import Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
-from statistics import median
 from time import perf_counter, sleep
 from typing import TextIO
 
 import requests
 
 from habr_search.embeddings import read_api_key
-from habr_search.evaluation.evaluate import EvaluationQuery, load_queries
+from habr_search.evaluation.evaluate import EvaluationQuery, latency_summary, load_queries
 from habr_search.paths import DATA_DIR, PROJECT_ROOT
 from habr_search.web.app import SearchResponse, WEB_HYBRID_CONFIG
 
@@ -181,10 +180,10 @@ def main() -> int:
             writer = csv.writer(stream)
             writer.writerow(['engine', 'requests', 'median_http_ms', 'p95_http_ms'])
             for engine in engines:
-                times = sorted(timing.http_ms for timing in timings if timing.engine == engine)
-                p95 = times[math.ceil(len(times) * 0.95) - 1]
-                writer.writerow([engine, len(times), median(times), p95])
-                print(f'{engine}: n={len(times)}; медиана {median(times):.0f} мс; p95 {p95:.0f} мс')
+                times = [timing.http_ms for timing in timings if timing.engine == engine]
+                median_ms, p95 = latency_summary(times)
+                writer.writerow([engine, len(times), median_ms, p95])
+                print(f'{engine}: n={len(times)}; медиана {median_ms:.0f} мс; p95 {p95:.0f} мс')
         metadata['complete'] = True
         metadata['successful_http_requests'] = len(timings)
         metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + '\n')

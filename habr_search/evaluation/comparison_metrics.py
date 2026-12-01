@@ -7,11 +7,11 @@ import math
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from statistics import median
 
 from habr_search.evaluation.comparison_data import (
     ENGINES, ComparisonContext, ComparisonRecord, export_pool, load_judgments,
 )
+from habr_search.evaluation.evaluate import latency_summary
 from habr_search.evaluation.ranking_metrics import QueryMetrics, aggregate_name, evaluate_ranking
 
 
@@ -77,21 +77,21 @@ def create_metrics(
                 values = [scored[engine, case.query_id] for case in cases]
                 positives = [value for value in values if value.relevant_total]
                 negatives = [value for value in values if not value.relevant_total]
-                times = sorted(records[case.query_id].elapsed(engine) for case in cases)
+                times = [records[case.query_id].elapsed(engine) for case in cases]
+                median_ms, p95 = latency_summary(times)
+                negative_empty = sum(not value.returned for value in negatives)
                 averages = [math.fsum(value.values[key] for value in positives) / len(positives) if positives else ''
                             for key in metric_names]
                 writer.writerow([engine, category, len(cases), len(positives), len(negatives),
-                                 sum(not value.returned for value in negatives), median(times),
-                                 times[max(0, math.ceil(len(times) * .95) - 1)], *averages])
+                                 negative_empty, median_ms, p95, *averages])
                 if category == 'all':
                     print(f'{engine}: положительных запросов {len(positives)}; отрицательных {len(negatives)}')
                     if negatives:
-                        print(f'  no_answer: пустая выдача {sum(not value.returned for value in negatives)}/{len(negatives)}')
+                        print(f'  no_answer: пустая выдача {negative_empty}/{len(negatives)}')
                     for name, average in zip(metric_names, averages):
                         if isinstance(average, float):
                             print(f'  {aggregate_name(name)}: {average:.4f}')
-                    print(f'  время полного ранжирования: медиана {median(times):.0f} мс; '
-                          f'p95 {times[max(0, math.ceil(len(times) * .95) - 1)]:.0f} мс')
+                    print(f'  время полного ранжирования: медиана {median_ms:.0f} мс; p95 {p95:.0f} мс')
     with (destination / 'pr_curves.csv').open('x', encoding='utf-8', newline='') as stream:
         writer = csv.writer(stream)
         writer.writerow(['engine', 'query_id', 'threshold', 'precision', 'recall', 'retrieved', 'relevant'])

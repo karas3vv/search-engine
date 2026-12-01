@@ -167,6 +167,12 @@ def summarize(results: Sequence[QueryEvaluation]) -> EvaluationSummary:
     )
 
 
+def latency_summary(samples: Sequence[float]) -> tuple[float, float]:
+    """считаем медиану и p95 по ближайшему рангу для непустой выборки."""
+    times = sorted(samples)
+    return median(times), times[math.ceil(len(times) * 0.95) - 1]
+
+
 def print_summary(results: Sequence[QueryEvaluation], top_k: int, label: str = '') -> None:
     """показываем поиск ответа и отказ от нерелевантной выдачи разными показателями."""
     summary = summarize(results)
@@ -180,10 +186,10 @@ def print_summary(results: Sequence[QueryEvaluation], top_k: int, label: str = '
         print(f'{negative_label}пустая выдача {summary.abstentions}/{summary.negative_count}; '
               f'непустая выдача {summary.negative_count - summary.abstentions}/{summary.negative_count}')
     # время включает подготовленные запросы к модели и qdrant, но не ввод ключа и загрузку токенизатора
-    times = sorted(result.elapsed_ms for result in results if result.elapsed_ms is not None)
+    times = [result.elapsed_ms for result in results if result.elapsed_ms is not None]
     if times:
-        p95 = times[max(0, math.ceil(len(times) * 0.95) - 1)]
-        print(f'{prefix}время запроса: медиана {median(times):.0f} мс; p95 {p95:.0f} мс')
+        median_ms, p95 = latency_summary(times)
+        print(f'{prefix}время запроса: медиана {median_ms:.0f} мс; p95 {p95:.0f} мс')
 
 
 # проверяем длину всех ещё не выполненных запросов до обращения к модели
