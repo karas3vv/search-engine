@@ -134,12 +134,15 @@ class TantivySearch:
                 or not isinstance(revision, str) or re.fullmatch('[a-f0-9]{64}', revision) is None):
             raise ValueError('неподдерживаемый или повреждённый manifest индекса')
         self.info: IndexInfo = IndexInfo(count, revision)
-        self.path: Path = path
         self.index: tantivy.Index = tantivy.Index.open(str(path))
         register_analyzer(self.index)
         self.searcher: tantivy.Searcher = self.index.searcher()
         if self.searcher.num_docs != count:
             raise ValueError('число документов не совпало с manifest; пересоберите индекс')
+
+    def _parse_query(self, query_text: str) -> tantivy.Query:
+        # одни и те же поля и веса нужны поиску, полной оценке и отрывкам
+        return self.index.parse_query(query_text, ['title', 'body'], field_boosts={'title': 3.0, 'body': 1.0})
 
     def search(self, text: str, top_k: int = 5) -> list[LexicalResult]:
         """ищем по заголовкам и текстам; отрывок выбираем рядом с совпадением."""
@@ -152,8 +155,7 @@ class TantivySearch:
         query_text = literal_query(text)
         if not query_text:
             return ()
-        query = self.index.parse_query(query_text, ['title', 'body'],
-                                       field_boosts={'title': 3.0, 'body': 1.0})
+        query = self._parse_query(query_text)
         hits = self.searcher.search(query, limit=self.info.articles, count=False)
         results: list[tuple[int, float]] = []
         for score, address in hits.hits:
@@ -192,8 +194,7 @@ class TantivySearch:
         query_text = literal_query(text)
         if not query_text:
             return []
-        query = self.index.parse_query(query_text, ['title', 'body'],
-                                       field_boosts={'title': 3.0, 'body': 1.0})
+        query = self._parse_query(query_text)
         hits = self.searcher.search(query, limit=limit, count=False)
         results: list[LexicalCandidate] = []
         for raw_score, address in hits.hits:
@@ -212,8 +213,7 @@ class TantivySearch:
         """генерируем отрывки только для переданных статей из текущего снимка."""
         if not candidates:
             return []
-        query = self.index.parse_query(literal_query(text), ['title', 'body'],
-                                       field_boosts={'title': 3.0, 'body': 1.0})
+        query = self._parse_query(literal_query(text))
         snippets = tantivy.SnippetGenerator.create(self.searcher, query, self.index.schema, 'body')
         snippets.set_max_num_chars(350)
         results: list[LexicalResult] = []

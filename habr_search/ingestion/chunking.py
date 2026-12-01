@@ -23,12 +23,8 @@ from habr_search.ingestion.prepare import DEFAULT_SOURCE, PreparationStats, Prep
 
 from habr_search.model_profiles import DEFAULT_PROFILE, PROFILE_NAMES, ModelProfile, get_profile
 
-# фиксируем версию, чтобы одинаковые настройки всегда давали одинаковые фрагменты
-MODEL_ID: str = DEFAULT_PROFILE.model_id
-MODEL_REVISION: str = DEFAULT_PROFILE.revision
 MODEL_MAX_TOKENS: int = 8192  # предел модели; у удалённого деплоймента лимит может быть ниже
-CHUNKING_VERSION: str = '2'
-DEFAULT_TOKENIZER: Path = DEFAULT_PROFILE.tokenizer_file
+CHUNKING_VERSION: str = '2'  # входит в имя коллекции и id фрагментов
 
 
 # настройки относятся ко всему входу модели: заголовку, фрагменту и специальным токенам

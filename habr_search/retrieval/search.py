@@ -21,9 +21,6 @@ from habr_search.index_version import index_revision
 
 from habr_search.model_profiles import DEFAULT_PROFILE, PROFILE_NAMES, deployment_name, get_profile
 
-MAX_QUERY_TOKENS: int = 1024
-
-
 def validate_min_score(value: float | None) -> None:
     """порог косинусного сходства должен быть конечным числом от минус одного до одного."""
     if value is not None and (not math.isfinite(value) or not -1 <= value <= 1):
@@ -48,8 +45,13 @@ def build_query(query: str) -> str:
     return query
 
 
-# проверяем, что нужная коллекция существует, совместима и содержит точки
-def validate_collection(store: QdrantClient, name: str, vector_size: int = VECTOR_SIZE) -> None:
+def format_snippet(text: str, max_chars: int = 500) -> str:
+    condensed = ' '.join(text.split())
+    return condensed[:max_chars] + ('…' if len(condensed) > max_chars else '')
+
+
+def validate_collection(store: QdrantClient, name: str, vector_size: int = VECTOR_SIZE) -> int:
+    """проверяем совместимость коллекции и возвращаем точное число фрагментов."""
     # поиск не создаёт и не изменяет коллекцию
     if not store.collection_exists(name):
         raise ValueError(f'коллекция {name} не найдена; проверьте адрес qdrant и настройки индексации')
@@ -57,8 +59,10 @@ def validate_collection(store: QdrantClient, name: str, vector_size: int = VECTO
     if (not isinstance(vectors, models.VectorParams) or vectors.size != vector_size
             or vectors.distance != models.Distance.COSINE):
         raise ValueError('коллекция использует другую размерность или метрику')
-    if store.count(name, exact=True).count == 0:
+    points = store.count(name, exact=True).count
+    if points == 0:
         raise ValueError('коллекция пуста; сначала проиндексируйте статьи')
+    return points
 
 
 # ищем близкие векторы и получаем разные статьи с лучшими фрагментами
@@ -171,9 +175,7 @@ def main() -> int:
             print(f'\n{number}. {result.title}')
             print(f'сходство: {result.score:.4f}')
             print(result.url)
-            # сокращаем только отображение, исходный текст в индексе не меняется
-            snippet = ' '.join(result.text.split())
-            print(snippet[:args.snippet_chars] + ('…' if len(snippet) > args.snippet_chars else ''))
+            print(format_snippet(result.text, args.snippet_chars))
         return 0
     except KeyboardInterrupt:
         print('\nпоиск остановлен')

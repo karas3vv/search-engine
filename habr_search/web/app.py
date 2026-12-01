@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import argparse
-import math
 import logging
+import math
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import ExitStack, asynccontextmanager
@@ -19,27 +19,26 @@ import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
-
-from habr_search.ingestion.chunking import ChunkingConfig, TextTokenizer, load_tokenizer
-from habr_search.embeddings import DEFAULT_URL, EmbeddingAPIError, EmbeddingConfig, EmbeddingsClient, read_api_key
-from habr_search.ingestion.index import EmbeddingProvider, collection_name
-from habr_search.retrieval.search import (
-    build_query, search_articles, validate_collection, validate_min_score,
-)
-from habr_search.retrieval.spelling import DEFAULT_DICTIONARY, MAX_QUERY_CHARS, SpellingDictionary, load_dictionary
-from habr_search.vector_store import QdrantConfig, connect_store, resolve_qdrant_config
 from qdrant_client import QdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from habr_search.embeddings import DEFAULT_URL, EmbeddingAPIError, EmbeddingConfig, EmbeddingsClient, read_api_key
 from habr_search.index_version import index_revision
+from habr_search.ingestion.chunking import ChunkingConfig, TextTokenizer, load_tokenizer
+from habr_search.ingestion.index import EmbeddingProvider, collection_name
+from habr_search.model_profiles import BGE_M3, DEFAULT_PROFILE, ModelProfile, deployment_name
 from habr_search.paths import DATA_DIR
 from habr_search.retrieval.hybrid import HybridConfig, HybridRetriever
-from habr_search.retrieval.parallel import ParallelDiagnostics, ParallelRetriever, LOGGER as SEARCH_LOGGER
+from habr_search.retrieval.parallel import LOGGER as SEARCH_LOGGER
+from habr_search.retrieval.parallel import ParallelDiagnostics, ParallelRetriever
 from habr_search.retrieval.rerank import Reranker
 from habr_search.retrieval.router import RouterConfig
-from habr_search.retrieval.tantivy_index import literal_query
-from habr_search.model_profiles import BGE_M3, DEFAULT_PROFILE, ModelProfile, deployment_name
+from habr_search.retrieval.search import build_query, format_snippet, search_articles, validate_collection, validate_min_score
+from habr_search.retrieval.spelling import DEFAULT_DICTIONARY, MAX_QUERY_CHARS, SpellingDictionary, load_dictionary
+from habr_search.retrieval.tantivy_index import TantivySearch, literal_query
+from habr_search.vector_store import QdrantConfig, connect_store, resolve_qdrant_config
 
 STATIC_DIR: Path = Path(__file__).resolve().parent / 'static'
 WEB_HYBRID_CONFIG: HybridConfig = HybridConfig(candidate_limit=50)
@@ -119,8 +118,7 @@ class SearchService:
                  min_score: float | None = None,
                  profile: ModelProfile = DEFAULT_PROFILE) -> None:
         validate_min_score(min_score)
-        validate_collection(store, name, profile.vector_size)
-        points = store.count(name, exact=True).count
+        points = validate_collection(store, name, profile.vector_size)
         if dictionary is not None:
             try:
                 dictionary.validate_context(name, points, index_revision(store, name))
@@ -190,22 +188,14 @@ class SearchService:
                             for item in spelling.suggestions if item.replacement is None}
         return query, alternatives, suggested_query, False
 
-    def _retrieve(self, query: str, vector: list[float], top_k: int) -> list[ArticleResponse]:
-        """обычный режим использует только семантическую выдачу."""
-        found = search_articles(self.store, self.name, vector, top_k, self.profile.vector_size, min_score=self.min_score)
-        results: list[ArticleResponse] = []
-        for item in found:
-            text = ' '.join(item.text.split())
-            snippet = text[:500] + ('…' if len(text) > 500 else '')
-            results.append(ArticleResponse(article_id=item.article_id, title=item.title, url=item.url,
-                                           snippet=snippet, score=item.score))
-        return results
-
     def _search_prepared(self, query: str, prepared: str,
                          top_k: int) -> tuple[list[ArticleResponse], ParallelDiagnostics | None]:
-        """обычные режимы сохраняют один вызов модели без фоновых заданий."""
+        """семантический режим ищет по одному вектору без фоновых заданий."""
         vector = self.embeddings.embed([prepared])[0]
-        return self._retrieve(query, vector, top_k), None
+        found = search_articles(self.store, self.name, vector, top_k, self.profile.vector_size, min_score=self.min_score)
+        results = [ArticleResponse(article_id=item.article_id, title=item.title, url=item.url,
+                                   snippet=format_snippet(item.text), score=item.score) for item in found]
+        return results, None
 
     def _validate_context(self) -> None:
         """проверяем семантическую коллекцию перед единственным платным обращением."""
@@ -239,7 +229,6 @@ class SearchService:
 class TantivyService:
     """ищем локально; вычисление подсказки не задерживает основную выдачу."""
     def __init__(self, path: Path, spelling: bool = True) -> None:
-        from habr_search.retrieval.tantivy_index import TantivySearch
         self.backend: TantivySearch = TantivySearch(path)
         self.dictionary: SpellingDictionary | None = load_dictionary(path / 'spelling.sqlite3') if spelling else None
         if self.dictionary is not None:
@@ -250,7 +239,6 @@ class TantivyService:
                               articles=self.backend.info.articles, spelling_available=self.dictionary is not None)
 
     def suggest(self, query: str) -> SuggestionResponse:
-        from habr_search.retrieval.tantivy_index import literal_query
         literal_query(query)
         if self.dictionary is None:
             return SuggestionResponse(original_query=query, corrected_query=query, available=False, alternatives={})
@@ -290,8 +278,9 @@ class HybridService(SearchService):
         super().__init__(store, name, tokenizer, embeddings, None, profile=BGE_M3)
         self.local: TantivyService = local
         self.hybrid: HybridRetriever = HybridRetriever(store, name, local.backend, config)
-        self.status.articles = local.health().articles
-        self.status.spelling_available = local.health().spelling_available
+        local_status = local.health()
+        self.status.articles = local_status.articles
+        self.status.spelling_available = local_status.spelling_available
         self.retriever: ParallelRetriever = ParallelRetriever(self.hybrid, embeddings, router, reranker)
 
     def search(self, request: SearchRequest) -> SearchResponse:
@@ -353,7 +342,6 @@ def connect_service(config: WebConfig) -> SearchService:
         service = SearchService(store, name, tokenizer, embeddings, dictionary, config.min_score, config.profile)
         service.resources = resources.pop_all()
         return service
-
 
 
 def connect_hybrid_service(config: WebConfig, path: Path, spelling: bool,

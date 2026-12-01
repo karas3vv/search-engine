@@ -39,12 +39,12 @@ BGE_M3: ModelProfile = ModelProfile(
 # основной профиль выбран по независимой проверке качества и скорости
 DEFAULT_PROFILE: ModelProfile = BGE_M3
 
-PROFILE_NAMES: tuple[str, ...] = ('bge-m3',)
+PROFILE_NAMES: tuple[str, ...] = (BGE_M3.name,)
 
 
 def get_profile(name: str) -> ModelProfile:
     """не пытаемся угадать модель по имени деплоймента или длине ответа api."""
-    if name == 'bge-m3':
+    if name == BGE_M3.name:
         return BGE_M3
     raise ValueError(f'неизвестный профиль модели: {name}')
 

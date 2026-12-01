@@ -26,7 +26,6 @@ from habr_search.ingestion.chunking import ChunkingConfig, chunk_article
 from habr_search.ingestion.index import collection_name, ensure_collection, index_chunks
 from habr_search.model_profiles import BGE_M3
 from habr_search.retrieval.hybrid import HybridConfig, fuse_candidates, fuse_rankings
-from habr_search.retrieval.hybrid import HybridConfig
 from habr_search.retrieval.rerank import Reranker, RerankError
 from habr_search.retrieval.router import RouterConfig, RoutingHit, choose_route, query_identifiers
 from habr_search.retrieval.search import SearchResult

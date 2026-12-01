@@ -11,7 +11,7 @@ from qdrant_client.conversions import common_types as qdrant_types
 
 from habr_search.index_version import UNVERSIONED, VERSION_KEY, index_revision
 from habr_search.model_profiles import BGE_M3
-from habr_search.retrieval.search import SearchResult, search_articles, validate_collection
+from habr_search.retrieval.search import SearchResult, format_snippet, search_articles, validate_collection
 from habr_search.retrieval.tantivy_index import LexicalCandidate, TantivySearch, literal_query
 
 
@@ -92,12 +92,11 @@ class HybridRetriever:
     """используем готовый вектор запроса; этот класс никогда не вызывает модель."""
     def __init__(self, store: QdrantClient, name: str, lexical: TantivySearch,
                  config: HybridConfig = HybridConfig()) -> None:
-        validate_collection(store, name, BGE_M3.vector_size)
         self.store: QdrantClient = store
         self.name: str = name
         self.lexical: TantivySearch = lexical
         self.config: HybridConfig = config
-        self.points: int = store.count(name, exact=True).count
+        self.points: int = validate_collection(store, name, BGE_M3.vector_size)
         self.revision: str = index_revision(store, name)
         # до платного поиска проверяем, что оба источника содержат одни и те же статьи
         ids: set[int] = set()
@@ -165,7 +164,6 @@ class HybridRetriever:
                 results.append(HybridResult(rank.article_id, local.title, local.url, local.snippet, rank.score))
             else:
                 semantic = dense_by_id[rank.article_id]
-                text = ' '.join(semantic.text.split())
                 results.append(HybridResult(rank.article_id, semantic.title, semantic.url,
-                                            text[:500] + ('…' if len(text) > 500 else ''), rank.score))
+                                            format_snippet(semantic.text), rank.score))
         return results
